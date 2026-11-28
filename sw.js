@@ -1,4 +1,4 @@
-const CACHE = 'gk-v22';
+const CACHE = 'gk-v24';
 const PRECACHE = [
   './',
   './index.html',

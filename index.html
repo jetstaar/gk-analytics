@@ -209,7 +209,7 @@ main{flex:1;overflow-y:auto;padding:10px 12px 6px;-webkit-overflow-scrolling:tou
 </style></head><body>
 
 <header><h1>GK-Analytics <small>B-Jugend</small></h1><button class="header-btn" id="headerNewGame">+ Neu</button></header>
-<div class="status-bar"><span><span class="dot dot-green"></span>Bereit</span><span id="statusSession">Kein aktives Spiel</span><span id="syncStatus"><span class="dot dot-gray"></span>Offline</span><span id="swVersion" style="color:var(--text-dim);font-size:10px">v22</span><button onclick="manualSync()" style="background:none;border:1px solid var(--border);color:var(--gold);font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;cursor:pointer">🔄 Sync</button></div>
+<div class="status-bar"><span><span class="dot dot-green"></span>Bereit</span><span id="statusSession">Kein aktives Spiel</span><span id="syncStatus"><span class="dot dot-gray"></span>Offline</span><span id="swVersion" style="color:var(--text-dim);font-size:10px">v24</span><button onclick="manualSync()" style="background:none;border:1px solid var(--border);color:var(--gold);font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;cursor:pointer">🔄 Sync</button></div>
 
 <main>
 <!-- SCREEN 0: SETUP -->
@@ -437,7 +437,7 @@ let sb=null; try{sb=supabase.createClient(SB_URL,SB_ANON)}catch(e){}
 async function syncToSupabase(session){
   if(!navigator.onLine||!session) return false;
   try{
-    const{error:sErr}=await sb.from('handball_sessions').upsert({id:session.id,date:session.date,type:session.type,club:session.club,opponent:session.opponent||'',half_length:session.halfLength||30,periods:session.periods||2,closed:!!session.closed,keepers:session.keepers||[],keeper_changes:session.keeperChanges||[],liga:session.liga||null,meta_ts:session.metaTs||0},{onConflict:'id'});
+    const{error:sErr}=await sb.from('handball_sessions').upsert({id:session.id,date:session.date,type:session.type,club:session.club,opponent:session.opponent||'',half_length:session.halfLength||30,periods:session.periods||2,closed:!!session.closed,keepers:session.keepers||[],keeper_changes:session.keeperChanges||[],liga:session.liga||null,final_own:session.finalOwn!=null?session.finalOwn:null,final_opp:session.finalOpp!=null?session.finalOpp:null,meta_ts:session.metaTs||0},{onConflict:'id'});
     if(sErr)throw sErr;
     const shots=ownShotsOf(session,loadSessions()).map(s=>({id:s.id,session_id:session.id,shooter_zone:s.shooterZone,target_zone:s.targetZone,outcome:s.outcome,opponent_goal:s.opponentGoal||false,is_1v1:s.is1v1||false,body_part:s.bodyPart||null,body_detail:s.bodyDetail||null,game_minute:s.gameMinute||0,keeper_id:s.keeperId||'',shot_timestamp:s.timestamp||new Date().toISOString()}));
     if(shots.length>0){const{error:shErr}=await sb.from('handball_shots').upsert(shots,{onConflict:'id'});if(shErr)throw shErr}
@@ -473,15 +473,16 @@ async function mergeFromCloud(){
     cs.forEach(c=>{
       if(c.id===activeId||tombs.has(String(c.id))) return;
       const loc=all.find(x=>String(x.id)===String(c.id)), cshots=by[c.id]||[];
-      if(!loc){all.push({id:c.id,date:c.date,type:c.type,club:c.club||'ESV',opponent:c.opponent||'',halfLength:c.half_length||30,periods:c.periods||2,closed:!!c.closed,keepers:c.keepers||[],keeperChanges:c.keeper_changes||[],liga:c.liga||undefined,metaTs:c.meta_ts||0,shots:cshots,clockMinute:0,clockRunning:false});added++;return}
+      if(!loc){all.push({id:c.id,date:c.date,type:c.type,club:c.club||'ESV',opponent:c.opponent||'',halfLength:c.half_length||30,periods:c.periods||2,closed:!!c.closed,keepers:c.keepers||[],keeperChanges:c.keeper_changes||[],liga:c.liga||undefined,finalOwn:c.final_own!=null?c.final_own:undefined,finalOpp:c.final_opp!=null?c.final_opp:undefined,metaTs:c.meta_ts||0,shots:cshots,clockMinute:0,clockRunning:false});added++;return}
       const ids=new Set((loc.shots||[]).map(x=>String(x.id)));
       cshots.forEach(x=>{if(!ids.has(String(x.id))){loc.shots.push(x);added++}});
-      if((c.meta_ts||0)>(loc.metaTs||0)){loc.date=c.date;loc.type=c.type;loc.halfLength=c.half_length||loc.halfLength;loc.periods=c.periods||2;loc.club=c.club||loc.club;loc.opponent=c.opponent||'';loc.liga=c.liga||undefined;loc.metaTs=c.meta_ts}
+      if((c.meta_ts||0)>(loc.metaTs||0)){loc.date=c.date;loc.type=c.type;loc.halfLength=c.half_length||loc.halfLength;loc.periods=c.periods||2;loc.finalOwn=c.final_own!=null?c.final_own:undefined;loc.finalOpp=c.final_opp!=null?c.final_opp:undefined;loc.club=c.club||loc.club;loc.opponent=c.opponent||'';loc.liga=c.liga||undefined;loc.metaTs=c.meta_ts}
       if(c.closed)loc.closed=true;
       if((!loc.keepers||!loc.keepers.length)&&c.keepers&&c.keepers.length)loc.keepers=c.keepers;
     });
     healShots(all);
     saveSessions(all);
+    if(normKeeperNames())all=loadSessions();
     await pushDeleted(reMark);
     let fail=0;for(const x of all){if(x.id===activeId)continue;if(!(await syncToSupabase(x)))fail++}
     renderSessionList();
@@ -497,7 +498,7 @@ async function manualSync(){
 }
 
 let currentSession=null, selectedSessionIds=new Set(), filterClub='all', filterType='all', analysisMode=false, analysisShots=[], analysisKeepers=[], analysisSessions=[], activeKeeperFilter='all', alertZones=new Set();
-function keeperName(k){return k?((k.firstName||'')+' '+(k.lastName||'')).trim():''}
+function keeperName(k){return k?((k.firstName||'')+' '+(k.lastName||'')).replace(/\s+/g,' ').trim():''}
 let gameClock={running:false,minute:0,intervalId:null};
 
 function loadSessions(){return JSON.parse(localStorage.getItem('gk_sessions')||'[]')}
@@ -508,6 +509,14 @@ function ownShotsOf(s,all){
   const sid=Number(s.id);if(!(sid>1e12)||!s.shots)return s.shots||[];
   const next=all.map(x=>Number(x.id)).filter(n=>n>sid).sort((a,b)=>a-b)[0]||Infinity;
   return s.shots.filter(sh=>{const t=shotTs(sh.id);return t===null||(t>=sid-60000&&t<next)});
+}
+function normKeeperNames(){
+  let ch=false;
+  const fix=k=>{if(!k)return false;if(String(k.firstName||'').trim().toLowerCase()==='max'&&!String(k.lastName||'').trim()){k.firstName='Max';k.lastName='Daschner';return true}if(String(k.firstName||'').trim()==='2.'&&String(k.lastName||'').trim()==='Torhüter'){k.firstName='Lukas';k.lastName='Eder';return true}return false};
+  const a=loadSessions();a.forEach(s=>(s.keepers||[]).forEach(k=>{if(fix(k))ch=true}));
+  if(ch)saveSessions(a);
+  try{const r=JSON.parse(localStorage.getItem('gk_keeper_roster')||'[]');let rc=false;r.forEach(x=>{const nm=String(x.name||'').trim().toLowerCase();if(nm==='max'){x.name='Max Daschner';rc=true}else if(nm==='2. torhüter'){x.name='Lukas Eder';rc=true}});if(rc)localStorage.setItem('gk_keeper_roster',JSON.stringify(r))}catch(e){}
+  return ch;
 }
 function healShots(all){let changed=false;all.forEach(s=>{const k=ownShotsOf(s,all);if(s.shots&&k.length!==s.shots.length){s.shots=k;changed=true}});return changed}
 function saveCurrentSession(){
@@ -532,8 +541,8 @@ function getKeeperPlaytime(session,keeperId,endMinute){
   return total;
 }
 
-const ZONE_LABEL={1:'OR',2:'OM',3:'OL',4:'MR',5:'MM',6:'ML',7:'UR',8:'UM',9:'UL'};
-const SHOOTER_LABEL={'LA':'LA','KL':'KL','KM':'KM','KR':'KR','RA':'RA','HL':'HL','HM':'HM','HR':'HR','7m':'7m','A':'LA','B':'KL','C':'KM','D':'KR','E':'RA','F':'HL','G':'HM','H':'HR'};
+const ZONE_LABEL={0:'?',1:'OR',2:'OM',3:'OL',4:'MR',5:'MM',6:'ML',7:'UR',8:'UM',9:'UL'};
+const SHOOTER_LABEL={'?':'?','LA':'LA','KL':'KL','KM':'KM','KR':'KR','RA':'RA','HL':'HL','HM':'HM','HR':'HR','7m':'7m','A':'LA','B':'KL','C':'KM','D':'KR','E':'RA','F':'HL','G':'HM','H':'HR'};
 const TYPE_LABEL={heim:'Heimspiel',auswaerts:'Auswärtsspiel',freundschaft:'Freundschaftsspiel',liga:'Ligaspiel',training:'Training'};
 const TYPE_EMOJI={heim:'🏠',auswaerts:'✈️',freundschaft:'🤝',liga:'🏆',training:'🏃'};
 const CLUBS={ESV:{liga:'RL'},HGA:{liga:'OL'}};
@@ -552,6 +561,7 @@ function matchTitle(s){
   return isAway(s)?opp+' : '+own:own+' : '+opp;
 }
 function finalScore(s){
+  if(s.finalOwn!=null&&s.finalOpp!=null)return isAway(s)?s.finalOpp+':'+s.finalOwn:s.finalOwn+':'+s.finalOpp;
   const o=s.shots.filter(x=>x.opponentGoal).length,g=s.shots.filter(x=>!x.opponentGoal&&x.outcome==='goal').length;
   if(!s.closed&&o+g===0)return '';
   return isAway(s)?g+':'+o:o+':'+g;
@@ -749,8 +759,9 @@ function editClock(){
   }
 }
 function updateScore(){
-  const own=state.shots.filter(s=>s.opponentGoal).length;
-  const opp=state.shots.filter(s=>s.outcome==='goal'&&!s.opponentGoal).length;
+  let own=state.shots.filter(s=>s.opponentGoal).length;
+  let opp=state.shots.filter(s=>s.outcome==='goal'&&!s.opponentGoal).length;
+  if(!analysisMode&&currentSession&&currentSession.finalOwn!=null&&currentSession.finalOpp!=null){own=currentSession.finalOwn;opp=currentSession.finalOpp}
   const away=isAway(currentSession);
   $('scoreOwn').textContent=away?opp:own;
   $('scoreOpp').textContent=away?own:opp;
@@ -1170,6 +1181,7 @@ document.querySelectorAll('#screenInput .target-zone').forEach(el=>el.style.fill
 document.querySelectorAll('#screenInput .shooter-zone').forEach(el=>el.style.fill='var(--q-empty)');
 renderSessionList();
 
+normKeeperNames();
 (function(){const a=loadSessions();if(healShots(a)){saveSessions(a);renderSessionList()}})();
 // AKTIVES SPIEL WIEDERHERSTELLEN (Uhr/Spielstand/Shots ueberleben Reload, Tab-Wechsel, Hintergrund)
 (function restoreActiveSession(){
@@ -1432,7 +1444,7 @@ async function startupSync(){
 }
 startupSync();
 if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(r=>{r.update()}).catch(()=>{});
-const APP_VERSION='v22';
+const APP_VERSION='v24';
 (function(){const el=$('swVersion');if(!el)return;el.textContent=APP_VERSION;if(window.caches)caches.keys().then(k=>{const v=k.filter(x=>x.indexOf('gk-v')===0).sort().pop();if(v&&v.slice(3)!==APP_VERSION)el.textContent=APP_VERSION+' (Cache '+v.slice(3)+')'}).catch(()=>{})})();
 updateSyncStatus(navigator.onLine);
 window.addEventListener('online',()=>{startupSync()});
